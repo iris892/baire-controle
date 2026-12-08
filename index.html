@@ -9209,6 +9209,10 @@ function salvarOrcamentoTopoSeguro(){
       localStorage.setItem(KEY, JSON.stringify(merged));
       localStorage.setItem(KEY2, JSON.stringify(merged));
       await supaSet('cotacoesFornecedor', merged);
+      const confirmado=await supaGet('cotacoesFornecedor');
+      if(!Array.isArray(confirmado)||!local.every(c=>confirmado.some(x=>String(x.id)===String(c.id)))){
+        throw new Error('Cotações não confirmadas na nuvem; cópia local preservada.');
+      }
       if(typeof window.baireRenderHistoricoCotacoes === 'function') window.baireRenderHistoricoCotacoes();
       if(avisa) alert('✓ Cotações sincronizadas na nuvem.');
       return true;
@@ -10037,11 +10041,26 @@ function salvarOrcamentoTopoSeguro(){
     return [...set].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   }
   function hist(){ try{return JSON.parse(localStorage.getItem(KEY)||'[]')||[];}catch(e){return [];} }
-  function salvarHist(arr){
-    const safe = Array.isArray(arr)?arr:[];
-    localStorage.setItem(KEY, JSON.stringify(safe));
-    try { if (window.location.protocol !== 'file:' && typeof supaSet === 'function') supaSet('baire_orcamentos_funcionarios', safe).catch(()=>{}); } catch(e) {}
-    try { if (window.location.protocol !== 'file:' && typeof salvarNuvem === 'function') setTimeout(()=>salvarNuvem().catch(()=>{}), 250); } catch(e) {}
+  async function salvarHist(arr){
+    const safe=Array.isArray(arr)?arr:[];
+    // A cópia local é mantida, inclusive se a nuvem estiver fora do ar.
+    const localMerge=baireMergeOrcamentosVendedores(safe,hist());
+    localStorage.setItem(KEY,JSON.stringify(localMerge));
+    if(window.location.protocol==='file:' || typeof supaGet!=='function' || typeof supaSet!=='function'){
+      return {nuvem:false,motivo:'Nuvem indisponível.'};
+    }
+    try{
+      const remoto=await supaGet('baire_orcamentos_funcionarios');
+      const merged=baireMergeOrcamentosVendedores(localMerge,Array.isArray(remoto)?remoto:[]);
+      await supaSet('baire_orcamentos_funcionarios',merged);
+      const confirmado=await supaGet('baire_orcamentos_funcionarios');
+      const ids=safe.map(o=>String(o.id));
+      if(!Array.isArray(confirmado)||!ids.every(id=>confirmado.some(o=>String(o.id)===id))){
+        throw new Error('Registro ainda não confirmado na nuvem.');
+      }
+      localStorage.setItem(KEY,JSON.stringify(baireMergeOrcamentosVendedores(merged,confirmado)));
+      return {nuvem:true};
+    }catch(e){console.error('Cotação preservada localmente; falha na nuvem:',e);return {nuvem:false,motivo:e.message||String(e)};}
   }
 
   function valoresItem(item){
@@ -10253,19 +10272,20 @@ function salvarOrcamentoTopoSeguro(){
     return {...o,status,itens:itens.map(i=>({...i,status:statusItem}))};
   }
   window.baireStatusCotacaoCalculado=statusHistoricoCalculado;
-  window.baireFuncSalvarOrcamento=function(){
+  window.baireFuncSalvarOrcamento=async function(){
     const atuais=linhas(),resultado=resultadoPedido(atuais);
-    const itens=atuais.map(i=>{ const c=calculaLinha(i,atuais,resultado); return {...i, status:c.status, alertaItem:c.alertaItem, cotacaoData:c.cot?.data||'', custoBaseInterno:c.custoUnit, vendaSugerida:c.sugerido, criadoEm:new Date().toISOString()}; });
-    if(!itens.length){ alert('Inclua pelo menos um produto.'); return; }
-    const obj={id:Date.now(), data:qs('of-data')?.value||hojeISO(), cliente:normaliza(qs('of-cliente')?.value||''), funcionario:normaliza(qs('of-funcionario')?.value||''), itens, calcParameters:parametrosOrcamentoAdmin(), status:statusGeral(itens), criadoEm:new Date().toISOString(), atualizadoEm:new Date().toISOString()};
-    const arr=hist();
-    arr.unshift(obj);
-    salvarHist(arr);
+    const itens=atuais.map(i=>{ const c=calculaLinha(i,atuais,resultado); return {...i,status:c.status,alertaItem:c.alertaItem,cotacaoData:c.cot?.data||'',custoBaseInterno:c.custoUnit,vendaSugerida:c.sugerido,criadoEm:new Date().toISOString()}; });
+    if(!itens.length){alert('Inclua pelo menos um produto.');return;}
+    const agora=new Date().toISOString();
+    const obj={id:Date.now(),data:qs('of-data')?.value||hojeISO(),cliente:normaliza(qs('of-cliente')?.value||''),funcionario:normaliza(qs('of-funcionario')?.value||''),itens,calcParameters:parametrosOrcamentoAdmin(),status:statusGeral(itens),criadoEm:agora,atualizadoEm:agora};
+    const arr=hist();arr.unshift(obj);
+    let status;
+    try{status=await salvarHist(arr);}catch(e){alert('Falha ao salvar; campos preservados: '+(e.message||e));return;}
     window.baireFuncRenderHistorico();
-    // Após salvar, limpa a área de digitação para o próximo orçamento, mas mantém o histórico salvo embaixo.
-    window.baireFuncNovoOrcamento();
-    alert('✓ Orçamento do vendedor salvo. A tela foi limpa para o próximo orçamento.');
+    if(status.nuvem){window.baireFuncNovoOrcamento();alert('✓ Cotação de vendas salva e confirmada na nuvem.');}
+    else{alert('ATENÇÃO: cotação salva apenas neste computador. Campos preservados; não refaça em outro computador antes de sincronizar. '+(status.motivo||''));}
   };
+
   function resumoItensHistorico(o){
     const itens=Array.isArray(o?.itens)?o.itens:[];
     if(!itens.length) return '<div class="itens-venda">Sem itens salvos.</div>';
