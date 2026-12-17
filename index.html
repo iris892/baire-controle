@@ -7637,10 +7637,20 @@ document.addEventListener('DOMContentLoaded', async ()=>{
     }
   }).catch(()=>{});
 
-  // Auto-sincroniza a cada 60 segundos
+  // Auto-sincroniza a cada 5 minutos quando visivel; falhas usam espera progressiva.
+  let autoSyncRunning = false, autoSyncRetryAt = 0, autoSyncFailures = 0;
   setInterval(async () => {
+    if (document.visibilityState === 'hidden' || autoSyncRunning || Date.now() < autoSyncRetryAt) return;
+    autoSyncRunning = true;
     try {
       const loaded = await carregarNuvem();
+      if (!loaded) {
+        autoSyncFailures++;
+        autoSyncRetryAt = Date.now() + Math.min(1800000, 300000 * Math.pow(2, Math.min(autoSyncFailures, 3)));
+        return;
+      }
+      autoSyncFailures = 0;
+      autoSyncRetryAt = 0;
       if (loaded) {
         normalizarVendas();
         populaFiltros();
@@ -7650,7 +7660,10 @@ document.addEventListener('DOMContentLoaded', async ()=>{
         renderMetrics();
         renderEstoque();
       }
-    } catch(e) {}
+    } catch(e) {
+      autoSyncFailures++;
+      autoSyncRetryAt = Date.now() + Math.min(1800000, 300000 * Math.pow(2, Math.min(autoSyncFailures, 3)));
+    } finally { autoSyncRunning = false; }
   }, 300000);
 });
 </script>
