@@ -3976,8 +3976,8 @@ async function salvarNuvem() {
   // DADOS PRINCIPAIS: lê a nuvem, une registro por registro e só então grava.
   // Assim um computador nunca apaga silenciosamente os registros exclusivos de outro.
   const [nfsCloudNow, vendasCloudNow, defeitosCloudNow, nfsTombsCloudNow] = await Promise.all([
-    supaGet('nfs').catch(()=>[]), supaGet('vendas').catch(()=>[]), supaGet('defeitos').catch(()=>[]),
-    supaGet('nfs_excluidas_v2').catch(()=>[])
+    supaGet('nfs'), supaGet('vendas'), supaGet('defeitos'),
+    supaGet('nfs_excluidas_v2')
   ]);
   const tombsNow=baireSaveNfsTombs([...baireNfsTombs(),...(Array.isArray(nfsTombsCloudNow)?nfsTombsCloudNow:[])]);
   const cloudNfsNow=baireFiltrarTombsNfs(baireNormalizarNfs(nfsCloudNow),tombsNow);
@@ -3988,10 +3988,10 @@ async function salvarNuvem() {
   localStorage.setItem('toner_nfs', JSON.stringify(nfs));
   localStorage.setItem('toner_vendas', JSON.stringify(vendas));
   localStorage.setItem('toner_defeitos', JSON.stringify(defeitos));
-  await supaSet('nfs_excluidas_v2', tombsNow);
-  await supaSet('nfs', nfs);
-  await supaSet('vendas', vendas);
-  await supaSet('defeitos', defeitos);
+  await baireSincronizarSeAlterado('nfs_excluidas_v2', tombsNow, nfsTombsCloudNow);
+  await baireSincronizarSeAlterado('nfs', nfs, nfsCloudNow);
+  await baireSincronizarSeAlterado('vendas', vendas, vendasCloudNow);
+  await baireSincronizarSeAlterado('defeitos', defeitos, defeitosCloudNow);
   await supaSet('rascunho', importVendas);
 
   // HISTÓRICO DE ORÇAMENTOS: nunca sobrescreve a nuvem cegamente.
@@ -4000,7 +4000,7 @@ async function salvarNuvem() {
   const histMergeNow = orcMergeHistorico(Array.isArray(od.hist)?od.hist:[], Array.isArray(histCloudNow)?histCloudNow:[]);
   orcHistory = histMergeNow;
   localStorage.setItem('orc_history', JSON.stringify(histMergeNow));
-  await supaSet('orc_history', histMergeNow);
+  await baireSincronizarSeAlterado('orc_history', histMergeNow, histCloudNow);
 
   const maxHistNumNow = histMergeNow.length ? Math.max(...histMergeNow.map(h=>parseInt(h.num,10)||0)) + 1 : 1;
   orcNum = Math.max(Number(od.num||1), maxHistNumNow);
@@ -4027,7 +4027,7 @@ async function salvarNuvem() {
   const cotsMergeNow=Array.from(mapCotNow.values()).sort((a,b)=>String(b.data||'').localeCompare(String(a.data||'')));
   localStorage.setItem('baire_cotacoes_fornecedores',JSON.stringify(cotsMergeNow));
   localStorage.setItem('cotacoesFornecedor',JSON.stringify(cotsMergeNow));
-  await supaSet('cotacoesFornecedor',cotsMergeNow);
+  await baireSincronizarSeAlterado('cotacoesFornecedor', cotsMergeNow, cotsCloud);
 
   // COTAÇÃO VENDAS/APROVAÇÕES: também faz merge antes de gravar para impedir
   // que Verinha, Karol ou outro computador apague silenciosamente o histórico do outro.
@@ -4035,7 +4035,7 @@ async function salvarNuvem() {
   const ofCloud = await supaGet('baire_orcamentos_funcionarios');
   const ofMergeNow = baireMergeOrcamentosVendedores(Array.isArray(ofLocal)?ofLocal:[], Array.isArray(ofCloud)?ofCloud:[]);
   localStorage.setItem('baire_orcamentos_funcionarios', JSON.stringify(ofMergeNow));
-  await supaSet('baire_orcamentos_funcionarios', ofMergeNow);
+  await baireSincronizarSeAlterado('baire_orcamentos_funcionarios', ofMergeNow, ofCloud);
   return true;
 }
 
@@ -4101,7 +4101,7 @@ async function carregarNuvemDados() {
     const [nfsData, vendasData, defeitosData, rascunhoData, produtosData, orcHistData, orcPmData, orcNumData, cotacoesData, orcFuncData, nfsTombsData] = await Promise.all([
         supaGet('nfs'), supaGet('vendas'), supaGet('defeitos'), supaGet('rascunho'), supaGet('produtos_ca'),
         supaGet('orc_history'), supaGet('orc_pm'), supaGet('orc_num'), supaGet('cotacoesFornecedor'), supaGet('baire_orcamentos_funcionarios'),
-        supaGet('nfs_excluidas_v2').catch(()=>[])
+        supaGet('nfs_excluidas_v2')
       ]);
     if (produtosData && produtosData.length > 0) {
       PRODUTOS_CA.length = 0;
@@ -10912,23 +10912,23 @@ function salvarOrcamentoTopoSeguro(){
   async function baixarModulosNovos(avisa=false){
     if(window.location.protocol==='file:' || typeof supaGet!=='function') return false;
     const [cotCloud, ofCloud, audCloud, usersCloud] = await Promise.all([
-      supaGet('cotacoesFornecedor').catch(()=>[]),
-      supaGet(K_OF).catch(()=>[]),
-      supaGet(K_AUD_CLOUD).catch(()=>[]),
-      supaGet(K_USERS_CLOUD).catch(()=>[])
+      supaGet('cotacoesFornecedor'),
+      supaGet(K_OF),
+      supaGet(K_AUD_CLOUD),
+      supaGet(K_USERS_CLOUD)
     ]);
     const cot=mergeCot(getLS(K_COT1, getLS(K_COT2, [])), arr(cotCloud));
     setLS(K_COT1,cot); setLS(K_COT2,cot);
-    await supaSet('cotacoesFornecedor', cot).catch(()=>{});
+    await baireSincronizarSeAlterado('cotacoesFornecedor', cot, cotCloud).catch(()=>{});
 
     const of=mergeOF(getLS(K_OF, []), arr(ofCloud));
-    setLS(K_OF,of); await supaSet(K_OF, of).catch(()=>{});
+    setLS(K_OF,of); await baireSincronizarSeAlterado(K_OF, of, ofCloud).catch(()=>{});
 
     const aud=mergeAud(getLS(K_AUD, []), arr(audCloud));
-    setLS(K_AUD,aud); await supaSet(K_AUD_CLOUD, aud).catch(()=>{});
+    setLS(K_AUD,aud); await baireSincronizarSeAlterado(K_AUD_CLOUD, aud, audCloud).catch(()=>{});
 
     const users=mergeUsers(arr(usersCloud), getLS(K_USERS, []));
-    if(users.length){ setLS(K_USERS,users); await supaSet(K_USERS_CLOUD, users).catch(()=>{}); }
+    if(users.length){ setLS(K_USERS,users); await baireSincronizarSeAlterado(K_USERS_CLOUD, users, usersCloud).catch(()=>{}); }
 
     try{ if(typeof window.baireRenderHistoricoCotacoes==='function') window.baireRenderHistoricoCotacoes(); }catch(e){}
     try{ if(typeof window.baireFuncRenderHistorico==='function') window.baireFuncRenderHistorico(); }catch(e){}
