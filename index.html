@@ -3718,6 +3718,7 @@ async function supaSetOriginal(id, conteudo) {
   return true;
 }
 
+let __baireWriteEpoch = 0;
 const __baireSupaLastPayload = new Map();
 const __baireSupaInFlight = new Map();
 
@@ -3742,6 +3743,7 @@ function __baireStableStringify(value){
 
 async function supaSet(id, conteudo) {
   if (window.location.protocol === 'file:') return false;
+  __baireWriteEpoch++;
 
   const payloadKey=__baireStableStringify(conteudo);
   const cacheKey=String(id);
@@ -7637,12 +7639,35 @@ document.addEventListener('DOMContentLoaded', async ()=>{
     }
   }).catch(()=>{});
 
+  // A consulta leve compara apenas identificador e data de atualizacao.
+  // Mesmo sem alteracao detectada, uma carga completa a cada 15 min protege
+  // contra gravacoes antigas que nao atualizam o carimbo de data.
+  async function autoSyncRevisoes(){
+    const ids=['nfs','vendas','defeitos','rascunho','produtos_ca','orc_history','orc_pm','orc_num','cotacoesFornecedor','baire_orcamentos_funcionarios','nfs_excluidas_v2'];
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+    try{
+      const r=await fetch(SUPA_URL+'/rest/v1/dados?id=in.('+ids.map(encodeURIComponent).join(',')+')&select=id,atualizado_em&order=id',{
+        headers:{apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY},signal:controller.signal
+      });
+      if(r.status===400||r.status===404)return null;
+      if(!r.ok)throw Error('Nuvem revisoes: HTTP '+r.status);
+      const rows=await r.json();
+      if(!Array.isArray(rows)||rows.some(r=>!ids.includes(r.id)))return null;
+      return JSON.stringify(rows.map(r=>[r.id,r.atualizado_em??null]).sort((a,b)=>a[0].localeCompare(b[0])));
+    }finally{clearTimeout(timer);}
+  }
   // Auto-sincroniza a cada 5 minutos quando visivel; falhas usam espera progressiva.
   let autoSyncRunning = false, autoSyncRetryAt = 0, autoSyncFailures = 0;
+  let autoSyncSignature = null, autoSyncFullAt = null, autoSyncWriteEpoch = -1;
   setInterval(async () => {
     if (document.visibilityState === 'hidden' || autoSyncRunning || Date.now() < autoSyncRetryAt) return;
     autoSyncRunning = true;
     try {
+      const epochBefore = __baireWriteEpoch;
+      const revisions = await autoSyncRevisoes();
+      if (revisions !== null && autoSyncFullAt !== null && Date.now()-autoSyncFullAt < 900000 && revisions === autoSyncSignature && epochBefore === autoSyncWriteEpoch && epochBefore === __baireWriteEpoch) {
+        autoSyncFailures=0; autoSyncRetryAt=0; return;
+      }
       const loaded = await carregarNuvem();
       if (!loaded) {
         autoSyncFailures++;
@@ -7651,6 +7676,7 @@ document.addEventListener('DOMContentLoaded', async ()=>{
       }
       autoSyncFailures = 0;
       autoSyncRetryAt = 0;
+      autoSyncSignature = revisions; autoSyncFullAt = Date.now(); autoSyncWriteEpoch = epochBefore;
       if (loaded) {
         normalizarVendas();
         populaFiltros();
